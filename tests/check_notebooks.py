@@ -23,6 +23,8 @@ ERRORS = {
     "no_model": (404, "model_not_found", f"The model `{MODEL}` does not exist or you do not have access to it."),
     "bad_param": (400, "unsupported_parameter", "Unsupported parameter: 'max_tokens' is not supported with this model."),
     "quota": (429, "insufficient_quota", "You exceeded your current quota, please check your plan and billing details."),
+    "inactive": (429, "billing_not_active", "Your account is not active, please check your billing details on our website."),
+    "hard_limit": (400, "billing_hard_limit_reached", "Billing hard limit has been reached"),
     "rate": (429, "rate_limit_exceeded", f"Rate limit reached for {MODEL} on requests per min (RPM): Limit 3."
              " You can increase your rate limit by adding a payment method at https://platform.openai.com/account/billing."),
     "server_500": (500, "server_error", "The server had an error while processing your request."),
@@ -182,7 +184,7 @@ def main():
 
         print("\n[데모 노트북: 오류 안내]")
         expected = {"bad_key": "API 키가 올바르지 않거나", "no_model": f"모델 '{MODEL}'을(를) 쓸 수 없다고", "bad_param": "받지 않는 설정값",
-                    "quota": "남은 크레딧", "rate": "요청이 너무 많았어요", "prose": "코드가 아닌 글로", "always_fail": "계속 오류가 났어요",
+                    "quota": "남은 크레딧", "inactive": "남은 크레딧", "hard_limit": "남은 크레딧", "rate": "요청이 너무 많았어요", "prose": "코드가 아닌 글로", "always_fail": "계속 오류가 났어요",
                     "server_500": "서버 쪽 문제", "server_503": "서버 쪽 문제", "bad_import": "허용되지 않은 라이브러리"}
         for mode, message in expected.items():
             FakeOpenAI.mode = mode
