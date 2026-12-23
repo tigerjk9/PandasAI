@@ -23,8 +23,31 @@ ERRORS = {
     "no_model": (404, "model_not_found", f"The model `{MODEL}` does not exist or you do not have access to it."),
     "bad_param": (400, "unsupported_parameter", "Unsupported parameter: 'max_tokens' is not supported with this model."),
     "quota": (429, "insufficient_quota", "You exceeded your current quota, please check your plan and billing details."),
-    "rate": (429, "rate_limit_exceeded", f"Rate limit reached for {MODEL} on requests per min (RPM): Limit 3."),
+    "rate": (429, "rate_limit_exceeded", f"Rate limit reached for {MODEL} on requests per min (RPM): Limit 3."
+             " You can increase your rate limit by adding a payment method at https://platform.openai.com/account/billing."),
+    "server_500": (500, "server_error", "The server had an error while processing your request."),
+    "server_503": (503, "server_error", "Try again."),
 }
+CODES = {  # 가짜 AI가 답으로 보내는 코드
+    "numpy": "import numpy as np\nprint(np.sum(df['gdp'] > 0))",
+    "numpy_retry": "import numpy as np\nprint(np.sum(df['gdp'] > 0))",
+    "long": "print('x' * 5000)",
+    "bad_import": "import requests\nprint(1)",
+}
+# 새 커널에서 이 셀들만 순서대로 실행했을 때, 마지막 셀에 나와야 하는 안내
+SKIPPED = [
+    ("6번만 실행", ["forgeCheck001"], "아직 실행하지 않은 셀"),
+    ("나라 데이터 없이 6번", ["ohPMkz4zDqxz", "MhByl8oxEJFH", "forgeSetup001", "forgeCheck001"], "아직 실행하지 않은 셀"),
+    ("라이브러리 없이 키 셀", ["MhByl8oxEJFH"], "라이브러리를 아직"),
+    ("라이브러리 없이 모델 셀", ["forgeSetup001"], "라이브러리를 아직"),
+    ("키 없이 모델 셀", ["ohPMkz4zDqxz", "forgeSetup001"], "API 키가 아직"),
+    ("라이브러리 없이 팁 데이터", ["JjapYQzTgERg"], "라이브러리를 아직"),
+    ("6번 없이 ask", ["ohPMkz4zDqxz", "nyRo07nqD08l", "MhByl8oxEJFH", "forgeSetup001", "forgeAsk00001"], "6번 연결 점검 셀"),
+    ("모델 셀 없이 ask", ["ohPMkz4zDqxz", "nyRo07nqD08l", "forgeCheck001", "forgeAsk00001"], "아직 실행하지 않은 셀"),
+    ("나라 데이터 없이 ask", ["ohPMkz4zDqxz", "MhByl8oxEJFH", "forgeSetup001", "forgeCheck001", "forgeAsk00001"], "3번 나라 데이터 셀"),
+    ("ask 없이 팁 질문", ["forgeAsk00002"], "ask 셀을 먼저"),
+    ("ask 없이 내 질문", ["jp7mIeTOiQ_y"], "ask 셀을 아직"),
+]
 
 
 class FakeOpenAI(BaseHTTPRequestHandler):
@@ -58,8 +81,10 @@ class FakeOpenAI(BaseHTTPRequestHandler):
             return self.reply(status, {"error": {"message": message, "type": "error", "code": code}})
         if self.mode == "prose":
             content = "I am sorry, I cannot help with that."
-        elif self.mode == "always_fail" or (self.mode == "fail_once" and "It fails with the following error" not in text):
+        elif self.mode == "always_fail" or (self.mode in ("fail_once", "numpy_retry") and "It fails with the following error" not in text):
             content = "<startCode>\nprint(df['no_such_column'])\n<endCode>"
+        elif self.mode in CODES:
+            content = f"<startCode>\n{CODES[self.mode]}\n<endCode>"
         elif "Plot" in text or "Visualize" in text:
             content = "<startCode>\nimport matplotlib.pyplot as plt\nplt.scatter(range(len(df)), df.iloc[:, 1])\nplt.show()\n<endCode>"
         else:
@@ -157,7 +182,8 @@ def main():
 
         print("\n[데모 노트북: 오류 안내]")
         expected = {"bad_key": "API 키가 올바르지 않거나", "no_model": f"모델 '{MODEL}'을(를) 쓸 수 없다고", "bad_param": "받지 않는 설정값",
-                    "quota": "남은 크레딧", "rate": "요청이 너무 많았어요", "prose": "코드가 아닌 글로", "always_fail": "계속 오류가 났어요"}
+                    "quota": "남은 크레딧", "rate": "요청이 너무 많았어요", "prose": "코드가 아닌 글로", "always_fail": "계속 오류가 났어요",
+                    "server_500": "서버 쪽 문제", "server_503": "서버 쪽 문제", "bad_import": "허용되지 않은 라이브러리"}
         for mode, message in expected.items():
             FakeOpenAI.mode = mode
             before = len(FakeOpenAI.requests)
@@ -169,6 +195,16 @@ def main():
         text = r.code("ask(df, 'How many countries?')")
         check("첫 코드가 실패하면 고쳐 쓴 코드를 보여 줌",
               "1번 고쳐 썼어요" in text and "print(len(df))" in text and "no_such_column" not in text and "[답]\n10" in text, text)
+        for mode, calls in (("numpy", 1), ("numpy_retry", 2)):
+            FakeOpenAI.mode = mode
+            before = len(FakeOpenAI.requests)
+            text = r.code("ask(df, 'How many countries?')")
+            check(f"{mode}: import numpy가 있는 코드도 요청 {calls}번에 답함", "[답]\n10" in text and len(FakeOpenAI.requests) - before == calls, text)
+        FakeOpenAI.mode = "long"
+        text = r.code("ask(df, 'How many countries?')")
+        check("긴 답은 2,000자만 보여 줌", "x" * 2000 in text and "x" * 2001 not in text and "전체 5,000자" in text, text[-200:])
+        text = r.code("OPENAI_API_KEY = 'sk-abcd\\nEFGH1234'\nprint(hide_key('Bearer sk-abcd\\nEFGH1234 / sk-other99'), hide_key(repr(OPENAI_API_KEY)))")
+        check("오류 문구에서 키를 가림", "키 가림" in text and not any(w in text for w in ("abcd", "EFGH", "other99")), text)
         FakeOpenAI.mode = "ok"
         text = r.code("import openai\nopenai.api_base = 'http://127.0.0.1:9/v1'\ncheck_connection()")
         check("서버에 연결할 수 없을 때 안내", "연결하지 못했어요" in text, text)
@@ -191,6 +227,19 @@ check_connection()""" % fake)
         check("연결 점검은 셀 순서를 안내", "아직 실행하지 않은 셀" in find("def check_connection"), find("def check_connection"))
         check("팁 데이터를 못 받으면 안내하고 멈춤", "팁 데이터를 내려받지 못했어요" in find("load_dataset"), find("load_dataset"))
         check("키 없이는 요청하지 않음", len(FakeOpenAI.requests) == before)
+
+    print("\n[데모 노트북: 셀을 건너뛰었을 때]")
+    before = len(FakeOpenAI.requests)
+    with Runner(demo_path, {**env, "OPENAI_API_KEY": " sk-test\n-dummy "}) as r:
+        cells = {cell.metadata["id"]: cell for cell in r.nb.cells}
+        for name, ids, message in SKIPPED:
+            r.code("%reset -f")
+            text = [r.run(cells[i]) for i in ids][-1]
+            check(name, message in text and "is not defined" not in text, text)
+        check("건너뛴 경우에는 요청하지 않음", len(FakeOpenAI.requests) == before)
+        r.code("%reset -f")
+        text = [r.run(cells[i]) for i in ("ohPMkz4zDqxz", "MhByl8oxEJFH")] and r.code("print(OPENAI_API_KEY)")
+        check("키 안의 공백과 줄바꿈을 없앰", text.strip() == "sk-test-dummy", text)
 
     print("\n[활동 노트북]")
     FakeOpenAI.stray.clear()
